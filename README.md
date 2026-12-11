@@ -74,6 +74,8 @@ The first start creates `newlegends.ini` next to the program. Open it in a text 
 - start in fullscreen, or set the window size;
 - choose the picture shape: the original 4:3 with black bars, or stretched to fill the screen;
 - choose smooth or sharp scaling;
+- choose which graphics card to use, if your computer has more than one (normally the game
+  picks a dedicated card by itself);
 - set the mouse speed, or turn the up/down direction of the mouse or the right stick around;
 - change any key or mouse button (the file lists the names).
 

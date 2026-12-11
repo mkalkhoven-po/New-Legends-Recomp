@@ -1,5 +1,6 @@
 // Player settings from newlegends.ini (written with defaults on first run).
 #pragma once
+#include <string>
 #include <vector>
 
 enum class Aspect { Original, Stretch };
@@ -21,6 +22,7 @@ struct Settings {
     int window_x = -1, window_y = -1;  // -1: let Windows place it
     Aspect aspect = Aspect::Original;
     bool smooth = true;  // linear filtering when scaling the picture
+    std::string gpu;     // part of the GPU name to use; empty: choose automatically
     bool keyboard = true;
     bool invert_aim = false;  // true: stick up looks down, as the game does on the Xbox
     bool mouse = true;        // mouse look (right stick)
