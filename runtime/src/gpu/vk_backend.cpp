@@ -1279,6 +1279,115 @@ void vkb_present(u32 color_addr) {
 }
 
 // ------------------------------------------------------------------ init
+[[noreturn]] void show_user_error(const char* text);
+
+static const char* const DEVICE_EXTENSIONS[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
+
+// Why this GPU cannot run the game, or "" if it can. On success *qfam is a
+// queue family that can both draw and present to the window.
+static std::string gpu_problem(VkPhysicalDevice d, const VkPhysicalDeviceProperties& p, u32* qfam) {
+    if (p.apiVersion < VK_API_VERSION_1_3) {
+        char v[64];
+        snprintf(v, sizeof v, "needs Vulkan 1.3, the driver has %u.%u", VK_API_VERSION_MAJOR(p.apiVersion),
+                 VK_API_VERSION_MINOR(p.apiVersion));
+        return v;
+    }
+    u32 n = 0;
+    vkEnumerateDeviceExtensionProperties(d, nullptr, &n, nullptr);
+    std::vector<VkExtensionProperties> ext(n);
+    vkEnumerateDeviceExtensionProperties(d, nullptr, &n, ext.data());
+    for (const char* want : DEVICE_EXTENSIONS) {
+        bool found = false;
+        for (const VkExtensionProperties& e : ext) found = found || !strcmp(e.extensionName, want);
+        if (!found) return std::string("missing ") + want;
+    }
+    VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
+    VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
+    f2.pNext = &f13;
+    vkGetPhysicalDeviceFeatures2(d, &f2);
+    if (!f13.dynamicRendering) return "missing dynamicRendering";
+    if (!f13.synchronization2) return "missing synchronization2";
+    if (!f2.features.fillModeNonSolid) return "missing fillModeNonSolid";
+    if (!f2.features.samplerAnisotropy) return "missing samplerAnisotropy";
+    vkGetPhysicalDeviceQueueFamilyProperties(d, &n, nullptr);
+    std::vector<VkQueueFamilyProperties> qf(n);
+    vkGetPhysicalDeviceQueueFamilyProperties(d, &n, qf.data());
+    for (u32 i = 0; i < n; i++) {
+        VkBool32 present = VK_FALSE;
+        vkGetPhysicalDeviceSurfaceSupportKHR(d, i, g_surface, &present);
+        if ((qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && present) {
+            *qfam = i;
+            return "";
+        }
+    }
+    return "cannot show a picture in the game window";
+}
+
+// Higher is better: a real discrete GPU first, then integrated. Microsoft's
+// devices (Vulkan on Direct3D 12, software rendering) translate to another
+// driver, so they only win when nothing else works.
+static int gpu_rank(const VkPhysicalDeviceProperties& p) {
+    if (p.vendorID == 0x1414) return 0;
+    switch (p.deviceType) {
+    case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: return 4;
+    case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: return 3;
+    case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: return 2;
+    default: return 1;
+    }
+}
+
+static bool name_contains(const char* name, const std::string& part) {
+    std::string a = name, b = part;
+    for (char& c : a) c = (char)tolower((unsigned char)c);
+    for (char& c : b) c = (char)tolower((unsigned char)c);
+    return a.find(b) != std::string::npos;
+}
+
+// Sets g_pdev and g_qfam, or tells the player why no GPU can run the game.
+static void pick_gpu() {
+    u32 n = 0;
+    vkEnumeratePhysicalDevices(g_inst, &n, nullptr);
+    std::vector<VkPhysicalDevice> devs(n);
+    vkEnumeratePhysicalDevices(g_inst, &n, devs.data());
+    const std::string& wanted = settings().gpu;
+    std::string found_list;
+    int best_rank = -1;
+    bool name_seen = false;
+    std::string wanted_problem;
+    for (VkPhysicalDevice d : devs) {
+        VkPhysicalDeviceProperties p;
+        vkGetPhysicalDeviceProperties(d, &p);
+        u32 qfam = 0;
+        std::string problem = gpu_problem(d, p, &qfam);
+        log_msg("vulkan: found %s (Vulkan %u.%u, driver %08X)%s%s", p.deviceName, VK_API_VERSION_MAJOR(p.apiVersion),
+                VK_API_VERSION_MINOR(p.apiVersion), p.driverVersion, problem.empty() ? "" : ": ", problem.c_str());
+        found_list += std::string("\n  ") + p.deviceName + (problem.empty() ? "" : ": " + problem);
+        bool named = !wanted.empty() && name_contains(p.deviceName, wanted);
+        if (named && !name_seen) wanted_problem = problem;
+        name_seen = name_seen || named;
+        if (!problem.empty() || (!wanted.empty() && !named)) continue;
+        int rank = gpu_rank(p);
+        if (rank > best_rank) best_rank = rank, g_pdev = d, g_qfam = qfam;
+    }
+    if (devs.empty()) found_list = "\n  (none)";
+    if (!wanted.empty() && !g_pdev) {
+        std::string text = "The graphics card chosen in newlegends.ini (Gpu=" + wanted + ") ";
+        text += name_seen ? "cannot run the game: " + wanted_problem + "." : "was not found.";
+        text += "\n\nGraphics cards found:" + found_list +
+                "\n\nEmpty the Gpu= line in newlegends.ini to let the game choose.";
+        show_user_error(text.c_str());
+    }
+    if (!g_pdev) {
+        std::string text =
+            "New Legends Recomp needs a graphics card with Vulkan 1.3, and none of the graphics cards found can run "
+            "the game:" + found_list + "\n\nInstalling the newest driver for your graphics card usually fixes this.";
+        show_user_error(text.c_str());
+    }
+    VkPhysicalDeviceProperties p;
+    vkGetPhysicalDeviceProperties(g_pdev, &p);
+    log_msg("vulkan: %s", p.deviceName);
+}
+
 void vkb_init() {
     std::thread(window_thread).detach();
     {
@@ -1306,42 +1415,15 @@ void vkb_init() {
     sci.hwnd = g_hwnd;
     VKCHECK(vkCreateWin32SurfaceKHR(g_inst, &sci, nullptr, &g_surface));
 
-    u32 n = 0;
-    vkEnumeratePhysicalDevices(g_inst, &n, nullptr);
-    std::vector<VkPhysicalDevice> devs(n);
-    vkEnumeratePhysicalDevices(g_inst, &n, devs.data());
-    // Prefer a discrete GPU.
-    for (VkPhysicalDevice d : devs) {
-        VkPhysicalDeviceProperties p;
-        vkGetPhysicalDeviceProperties(d, &p);
-        if (!g_pdev || p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU) g_pdev = d;
-    }
-    if (!g_pdev) fatal("no Vulkan device");
-    VkPhysicalDeviceProperties props;
-    vkGetPhysicalDeviceProperties(g_pdev, &props);
-    log_msg("vulkan: %s", props.deviceName);
+    pick_gpu();
     vkGetPhysicalDeviceMemoryProperties(g_pdev, &g_memprops);
-
-    vkGetPhysicalDeviceQueueFamilyProperties(g_pdev, &n, nullptr);
-    std::vector<VkQueueFamilyProperties> qf(n);
-    vkGetPhysicalDeviceQueueFamilyProperties(g_pdev, &n, qf.data());
-    g_qfam = ~0u;
-    for (u32 i = 0; i < n; i++) {
-        VkBool32 present = VK_FALSE;
-        vkGetPhysicalDeviceSurfaceSupportKHR(g_pdev, i, g_surface, &present);
-        if ((qf[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) && present) {
-            g_qfam = i;
-            break;
-        }
-    }
-    if (g_qfam == ~0u) fatal("no Vulkan queue with graphics and present");
 
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = g_qfam;
     qci.queueCount = 1;
     qci.pQueuePriorities = &prio;
-    const char* dev_ext[] = {VK_KHR_SWAPCHAIN_EXTENSION_NAME, VK_KHR_PUSH_DESCRIPTOR_EXTENSION_NAME};
+    const char* const* dev_ext = DEVICE_EXTENSIONS;
     VkPhysicalDeviceVulkan13Features f13{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES};
     f13.dynamicRendering = VK_TRUE;
     f13.synchronization2 = VK_TRUE;
@@ -1353,7 +1435,7 @@ void vkb_init() {
     dci.pNext = &f2;
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
-    dci.enabledExtensionCount = 2;
+    dci.enabledExtensionCount = (u32)std::size(DEVICE_EXTENSIONS);
     dci.ppEnabledExtensionNames = dev_ext;
     VKCHECK(vkCreateDevice(g_pdev, &dci, nullptr, &g_dev));
     vkGetDeviceQueue(g_dev, g_qfam, 0, &g_queue);

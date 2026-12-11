@@ -27,6 +27,9 @@ WindowHeight=960
 Aspect=Original
 ; Smooth=1 scales the picture smoothly, Smooth=0 keeps sharp pixels.
 Smooth=1
+; Graphics card to use, by part of its name (for example Gpu=NVIDIA or
+; Gpu=Radeon). Leave empty to let the game choose; it prefers a dedicated card.
+Gpu=
 
 [Controller]
 ; Aiming and looking up and down. InvertAim=0: push the stick up to look up.
@@ -132,6 +135,7 @@ static void apply(Settings& s, const std::string& section, const std::string& ke
         if (!_stricmp(k, "WindowWidth")) return void(s.window_width = atoi(value.c_str()));
         if (!_stricmp(k, "WindowHeight")) return void(s.window_height = atoi(value.c_str()));
         if (!_stricmp(k, "Smooth")) return void(s.smooth = to_bool(value));
+        if (!_stricmp(k, "Gpu")) return void(s.gpu = value);
         if (!_stricmp(k, "Aspect")) {
             if (!_stricmp(value.c_str(), "Stretch")) s.aspect = Aspect::Stretch;
             else if (!_stricmp(value.c_str(), "Original")) s.aspect = Aspect::Original;
