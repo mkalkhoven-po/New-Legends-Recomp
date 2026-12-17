@@ -129,7 +129,8 @@ static void track_commit(u32 lo, u32 hi, bool commit) {
 }
 
 static void host_commit(u32 a, u32 size) {
-    if (!VirtualAlloc(gptr(a), size, MEM_COMMIT, PAGE_READWRITE)) fatal("commit %08X+%X failed", a, size);
+    if (!VirtualAlloc(gptr(a), size, MEM_COMMIT, PAGE_READWRITE))
+        fatal("commit %08X+%X failed (Windows error %lu): the PC is out of memory", a, size, GetLastError());
 }
 
 void kmem_init() {

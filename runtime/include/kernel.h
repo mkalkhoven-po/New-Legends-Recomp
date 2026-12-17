@@ -150,6 +150,10 @@ void kernel_contig_free(u32 addr);
 u32 kernel_data_addr(u32 ordinal);
 // XLaunchNewImage support: LaunchDataPage survives a quick reboot.
 void launch_data_restore();
+// A quick reboot ends the process with this exit code; the supervisor in
+// main.cpp then starts the next one from the file launch_file() names.
+constexpr unsigned NL_RELAUNCH_EXIT_CODE = 0x4E4C5201u;
+std::string launch_file();
 void kernel_register_memory();
 void kernel_register_threads();
 void kernel_register_files();

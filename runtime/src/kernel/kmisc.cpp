@@ -111,7 +111,7 @@ static u32 HalReadWritePCISpace(Ctx*, KArgs a) {
 constexpr u32 LAUNCH_DATA_PAGE = 164, PAGE_BYTES = 0x1000;
 constexpr u32 RETURN_FIRMWARE_QUICK_REBOOT = 2;
 
-static std::string launch_file() {
+std::string launch_file() {
     char tmp[MAX_PATH];
     GetTempPathA(sizeof tmp, tmp);
     return std::string(tmp) + "newlegends_launch.bin";
@@ -152,35 +152,23 @@ void crash_watchdog_stop();
                 }
                 log_msg("  +%03X %s", i, line.c_str());
             }
-    SetEnvironmentVariableA("NL_LAUNCH_DATA", file.c_str());
-    // The new process inherits our console handles; a job ties its lifetime
-    // to ours so whoever is waiting on this process sees the whole session.
-    HANDLE job = CreateJobObjectA(nullptr, nullptr);
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
-    li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
-    STARTUPINFOA si{sizeof si};
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
-    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-    PROCESS_INFORMATION pi{};
-    char exe[MAX_PATH];
-    GetModuleFileNameA(nullptr, exe, sizeof exe);
-    std::string cmdline = GetCommandLineA();
-    if (!CreateProcessA(exe, cmdline.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi))
-        fatal("relaunch failed (error %lu)", GetLastError());
-    AssignProcessToJobObject(job, pi.hProcess);
-    ResumeThread(pi.hThread);
-    // This thread holds the GIL, so no guest code runs here any more; only
-    // the window would linger.
+    // Session state that lives in the environment (fullscreen, window position)
+    // goes to the supervisor, which starts the next process (see main.cpp).
+    if (FILE* fp = fopen((file + ".env").c_str(), "wb")) {
+        for (const char* name : {"NL_SESSION_FULLSCREEN", "NL_SESSION_WINDOW"}) {
+            // Win32 call: the settings code changes the variables with SetEnvironmentVariableA.
+            char v[200];
+            if (GetEnvironmentVariableA(name, v, sizeof v) && v[0]) fprintf(fp, "%s=%s\n", name, v);
+        }
+        fclose(fp);
+    }
+    // This thread holds the GIL, so no guest code runs here any more. Ending
+    // the process hands all its memory back; a new one is started for us.
     host_window_hide();
     audio_out_stop();
     crash_watchdog_stop();
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 0;
-    GetExitCodeProcess(pi.hProcess, &code);
-    ExitProcess(code);
+    TerminateProcess(GetCurrentProcess(), NL_RELAUNCH_EXIT_CODE);
+    for (;;) Sleep(1000);
 }
 
 static u32 HalReturnToFirmware(Ctx*, KArgs a) {
