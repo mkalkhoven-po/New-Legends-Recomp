@@ -76,7 +76,66 @@ static int install_from_command_line() {
     return 0;
 }
 
+// Every level change is a quick reboot. A process that has rebooted still holds
+// all of its memory (about 650 MB), so nested restarts piled up until Windows
+// refused a commit after a long session ("FATAL: commit ... failed"). Instead
+// the process that was started by the player only supervises: the game runs in
+// a worker, and a quick reboot ends the worker and starts a fresh one.
+static bool read_session_env(const std::string& file) {
+    FILE* fp = fopen(file.c_str(), "rb");
+    if (!fp) return false;
+    char line[600];
+    while (fgets(line, sizeof line, fp)) {
+        std::string s(line);
+        while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+        size_t eq = s.find('=');
+        if (eq != std::string::npos) SetEnvironmentVariableA(s.substr(0, eq).c_str(), s.c_str() + eq + 1);
+    }
+    fclose(fp);
+    remove(file.c_str());
+    return true;
+}
+
+static int supervise() {
+    // Whoever kills or closes the supervisor takes the worker down with it.
+    HANDLE job = CreateJobObjectA(nullptr, nullptr);
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
+    li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof li);
+    SetEnvironmentVariableA("NL_WORKER", "1");
+    char exe[MAX_PATH];
+    GetModuleFileNameA(nullptr, exe, sizeof exe);
+    std::string cmdline = GetCommandLineA();
+    for (;;) {
+        STARTUPINFOA si{sizeof si};
+        si.dwFlags = STARTF_USESTDHANDLES;
+        si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+        si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+        si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+        PROCESS_INFORMATION pi{};
+        if (!CreateProcessA(exe, cmdline.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
+            char text[200];
+            snprintf(text, sizeof text, "The game could not be started (error %lu).", GetLastError());
+            show_user_error(text);
+        }
+        AssignProcessToJobObject(job, pi.hProcess);
+        ResumeThread(pi.hThread);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD code = 0;
+        GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        if (code != NL_RELAUNCH_EXIT_CODE) return (int)code;
+        std::string file = launch_file();
+        SetEnvironmentVariableA("NL_LAUNCH_DATA", file.c_str());
+        read_session_env(file + ".env");
+    }
+}
+
 int main(int argc, char** argv) {
+    // NL_WORKER=1 runs the game in this process (debuggers, profilers); a quick
+    // reboot then just ends it.
+    if (!getenv("NL_WORKER")) return supervise();
     std::string mode = argc > 1 ? argv[1] : "";
     bool setup_flag = mode == "--setup", install_flag = mode == "--install";
     bool dev_path = argc > 1 && !setup_flag && !install_flag;  // developers: the xbe to run
