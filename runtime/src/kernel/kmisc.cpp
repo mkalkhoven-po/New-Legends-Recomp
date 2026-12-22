@@ -131,6 +131,7 @@ void launch_data_restore() {
     log_msg("launch: relaunched with launch data type %u, path '%s'", rd32(page), (const char*)gptr(page + 8));
 }
 
+bool host_window_focused();
 void host_window_hide();
 void crash_watchdog_stop();
 
@@ -152,10 +153,16 @@ void crash_watchdog_stop();
                 }
                 log_msg("  +%03X %s", i, line.c_str());
             }
-    // Session state that lives in the environment (fullscreen, window position)
-    // goes to the supervisor, which starts the next process (see main.cpp).
+    // The next window takes the focus only if this one has it. Windows lets
+    // another process do that only with permission from the focused one.
+    bool focused = host_window_focused();
+    if (focused) AllowSetForegroundWindow(ASFW_ANY);
+    SetEnvironmentVariableA("NL_SESSION_FOCUS", focused ? "1" : "0");
+    host_window_hide();  // also records the window position
+    // Session state that lives in the environment goes to the supervisor,
+    // which starts the next process (see main.cpp).
     if (FILE* fp = fopen((file + ".env").c_str(), "wb")) {
-        for (const char* name : {"NL_SESSION_FULLSCREEN", "NL_SESSION_WINDOW"}) {
+        for (const char* name : {"NL_SESSION_FULLSCREEN", "NL_SESSION_WINDOW", "NL_SESSION_FOCUS", "NL_TOUR_POS"}) {
             // Win32 call: the settings code changes the variables with SetEnvironmentVariableA.
             char v[200];
             if (GetEnvironmentVariableA(name, v, sizeof v) && v[0]) fprintf(fp, "%s=%s\n", name, v);
@@ -164,7 +171,6 @@ void crash_watchdog_stop();
     }
     // This thread holds the GIL, so no guest code runs here any more. Ending
     // the process hands all its memory back; a new one is started for us.
-    host_window_hide();
     audio_out_stop();
     crash_watchdog_stop();
     TerminateProcess(GetCurrentProcess(), NL_RELAUNCH_EXIT_CODE);

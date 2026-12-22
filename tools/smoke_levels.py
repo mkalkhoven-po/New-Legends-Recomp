@@ -73,7 +73,7 @@ def save_png(bmp, stem):
 def run_map(name, seconds, monkey, tour, keep):
     log_path = os.path.join(OUT, name + ".log")
     shutil.rmtree("frames", ignore_errors=True)
-    env = dict(os.environ, NL_WATCHDOG="20", NL_DUMP_FRAMES="120", NL_MONKEY=str(monkey), NL_DEBUG_NAN="1",
+    env = dict(os.environ, NL_WATCHDOG="20", NL_DUMP_FRAMES="120", NL_MONKEY=str(monkey), NL_DEBUG_NAN="1", NL_SESSION_FOCUS="0",
                NL_LAUNCH_DATA=launch_page(name))
     if tour:
         env.update(NL_TOUR=str(tour), NL_EXEC="1:god")
