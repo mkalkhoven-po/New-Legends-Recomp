@@ -331,17 +331,25 @@ static void fixed_function(std::string& s, const Kelvin& k) {
 // Fog factor from the distance (both transform modes), into oFog.
 static void fog_factor(std::string& s, const Kelvin& k) {
     if (!kr(k, NV097_SET_FOG_ENABLE)) return;
+    // An infinite distance means no fog for the linear and EXP modes on the
+    // NV2A (measured on hardware by the xemu project). In-level movies depend
+    // on it: their quad has w = 0, D3D's pass-through shader makes 1/w the fog
+    // distance, and the level's fog is still on. rcp() above saturates, so
+    // "infinite" is VP_HUGE here.
+    bool infinite_is_clear = true;
     switch (kr(k, NV097_SET_FOG_MODE)) {
     case 0x800: case 0x802:  // EXP
         s += "    oFog = vec4(u.fogParams.x + exp2(fogDist * u.fogParams.y * 16.0) - 1.5);\n";
         break;
     case 0x801: case 0x803:  // EXP2
         s += "    oFog = vec4(u.fogParams.x + exp2(-fogDist * fogDist * u.fogParams.y * u.fogParams.y * 32.0) - 1.5);\n";
+        infinite_is_clear = false;
         break;
     default:  // LINEAR
         s += "    oFog = vec4(u.fogParams.x + fogDist * u.fogParams.y - 1.0);\n";
         break;
     }
+    if (infinite_is_clear) s += "    if (isinf(fogDist) || isnan(fogDist) || abs(fogDist) >= VP_HUGE) oFog = vec4(1.0);\n";
 }
 
 static std::string gen_vertex_shader(const Kelvin& k, VsInputs in) {

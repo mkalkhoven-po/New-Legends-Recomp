@@ -583,6 +583,9 @@ static void flush_draw() {
         log_msg("  surface clip %08X %08X window clip %08X %08X", g_k.r(NV097_SET_SURFACE_CLIP_HORIZONTAL), g_k.r(NV097_SET_SURFACE_CLIP_VERTICAL), g_k.r(NV097_SET_WINDOW_CLIP_HORIZONTAL), g_k.r(NV097_SET_WINDOW_CLIP_VERTICAL));
         log_msg("  texture shader %08X other input %08X dot rgb mapping %08X", g_k.r(NV097_SET_SHADER_STAGE_PROGRAM),
                 g_k.r(NV097_SET_SHADER_OTHER_STAGE_INPUT), g_k.r(NV097_SET_DOT_RGBMAPPING));
+        log_msg("  fog enable %X mode %X gen %X colour %08X params %g %g %g", g_k.r(NV097_SET_FOG_ENABLE), g_k.r(NV097_SET_FOG_MODE),
+                g_k.r(NV097_SET_FOG_GEN_MODE), g_k.r(NV097_SET_FOG_COLOR), g_k.f(NV097_SET_FOG_PARAMS),
+                g_k.f(NV097_SET_FOG_PARAMS + 4), g_k.f(NV097_SET_FOG_PARAMS + 8));
     }
     static const char* only_vs = getenv("NL_ONLY_VS");
     if (only_vs && d.vs->find(only_vs) == std::string::npos) return;
