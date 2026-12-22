@@ -37,7 +37,7 @@ constexpr DWORD WINDOWED_STYLE = WS_OVERLAPPEDWINDOW | WS_VISIBLE;
 constexpr DWORD FULLSCREEN_STYLE = WS_POPUP | WS_VISIBLE;
 
 // Borderless fullscreen on the monitor the window is on.
-static void set_fullscreen(HWND h, bool on) {
+static void set_fullscreen(HWND h, bool on, UINT extra_flags = 0) {
     if (on == g_fullscreen) return;
     if (on) {
         GetWindowRect(h, &g_windowed_rect);
@@ -45,7 +45,7 @@ static void set_fullscreen(HWND h, bool on) {
         GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
         SetWindowLongW(h, GWL_STYLE, FULLSCREEN_STYLE);
         SetWindowPos(h, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top, mi.rcMonitor.right - mi.rcMonitor.left,
-                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+                     mi.rcMonitor.bottom - mi.rcMonitor.top, SWP_FRAMECHANGED | SWP_SHOWWINDOW | extra_flags);
     } else {
         SetWindowLongW(h, GWL_STYLE, WINDOWED_STYLE);
         const RECT& r = g_windowed_rect;
@@ -191,9 +191,15 @@ static void window_thread() {
         RECT want{cfg.window_x, cfg.window_y, cfg.window_x + r.right - r.left, cfg.window_y + r.bottom - r.top};
         if (MonitorFromRect(&want, MONITOR_DEFAULTTONULL)) x = cfg.window_x, y = cfg.window_y;
     }
-    HWND h = CreateWindowW(L"NewLegends", L"" NL_PRODUCT_NAME " " NL_VERSION_STRING, WINDOWED_STYLE, x, y, r.right - r.left, r.bottom - r.top,
-                           nullptr, nullptr, wc.hInstance, nullptr);
-    if (cfg.fullscreen) set_fullscreen(h, true);
+    // After a level change: take the focus back if the previous window had it,
+    // and leave it alone if the player was in another program.
+    const char* focus = getenv("NL_SESSION_FOCUS");
+    bool activate = !focus || *focus == '1';
+    HWND h = CreateWindowW(L"NewLegends", L"" NL_PRODUCT_NAME " " NL_VERSION_STRING, WS_OVERLAPPEDWINDOW, x, y,
+                           r.right - r.left, r.bottom - r.top, nullptr, nullptr, wc.hInstance, nullptr);
+    ShowWindow(h, activate ? SW_SHOWNORMAL : SW_SHOWNOACTIVATE);
+    if (cfg.fullscreen) set_fullscreen(h, true, activate ? 0 : SWP_NOACTIVATE);
+    if (focus && activate) SetForegroundWindow(h);
     RAWINPUTDEVICE mouse{0x01, 0x02, 0, h};  // generic desktop, mouse
     if (!RegisterRawInputDevices(&mouse, 1, sizeof mouse)) log_msg("window: no raw mouse input (%lu)", GetLastError());
     {
@@ -213,7 +219,11 @@ void host_window_hide() {
     if (!g_hwnd) return;
     // A level change starts a new process: hand it the window position and size.
     RECT r = g_windowed_rect;
-    if (!g_fullscreen) GetWindowRect(g_hwnd, &r);
+    if (!g_fullscreen) {
+        WINDOWPLACEMENT wp{sizeof wp};
+        if (IsIconic(g_hwnd) && GetWindowPlacement(g_hwnd, &wp)) r = wp.rcNormalPosition;
+        else GetWindowRect(g_hwnd, &r);
+    }
     RECT client{0, 0, 0, 0};
     AdjustWindowRect(&client, WS_OVERLAPPEDWINDOW, FALSE);  // border sizes (negative left/top)
     settings_set_window(r.left, r.top, (r.right - r.left) - (client.right - client.left),

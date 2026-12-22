@@ -119,6 +119,7 @@ static int supervise() {
             show_user_error(text);
         }
         AssignProcessToJobObject(job, pi.hProcess);
+        AllowSetForegroundWindow(pi.dwProcessId);  // pass on the focus (see relaunch in kmisc.cpp)
         ResumeThread(pi.hThread);
         WaitForSingleObject(pi.hProcess, INFINITE);
         DWORD code = 0;
