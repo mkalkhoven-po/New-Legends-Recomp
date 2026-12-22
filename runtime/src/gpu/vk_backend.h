@@ -75,6 +75,16 @@ void vkb_clear(u32 flags, u32 color_argb, float depth, u32 stencil, int x0, int 
 void vkb_draw(const DrawCall& d);
 // End of frame: show the render target at `color_addr`.
 void vkb_present(u32 color_addr);
+// Visibility tests: count the pixels that pass the depth test and write the
+// count to guest memory once the GPU has drawn them. The game tests parts of
+// the level (0 = leave out in the next frame) and light flares this way.
+void vkb_zpass_clear();
+void vkb_zpass_enable(bool on);
+void vkb_zpass_report(u32 guest_addr);
+// Wait up to `ms` for results of presented frames; true while some are due.
+bool vkb_wait_reports(u32 ms);
+// Report memory: 64-bit timestamp, value, status (D3D sets -1 while it waits).
+void write_report(u32 guest_addr, u32 value);
 // A rectangle between surfaces. Done: handled on render targets. Memory: not
 // render targets, the caller copies guest memory. SourceIsTarget: the pixels
 // are only in a render target and the destination is plain memory.
