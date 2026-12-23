@@ -17,11 +17,15 @@ static u64 g_vblanks;
 static double g_vblank_wait_ms;
 double video_vblank_wait_ms() { return g_vblank_wait_ms; }
 
-void video_wait_vblank() {
+u64 video_vblanks() {
+    std::lock_guard<std::mutex> lk(g_vblank_m);
+    return g_vblanks;
+}
+
+void video_wait_vblank(u64 seen) {
     LARGE_INTEGER t0, t1, f;
     QueryPerformanceCounter(&t0);
     std::unique_lock<std::mutex> lk(g_vblank_m);
-    u64 seen = g_vblanks;
     g_vblank_cv.wait(lk, [&] { return g_vblanks != seen; });
     QueryPerformanceCounter(&t1);
     QueryPerformanceFrequency(&f);

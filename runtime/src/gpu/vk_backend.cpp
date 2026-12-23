@@ -259,7 +259,15 @@ struct Frame {
     u8* ring_ptr;
     VkDeviceSize ring_used;
     std::vector<std::pair<VkBuffer, VkDeviceMemory>> garbage;  // freed when the frame's fence signals
+    VkQueryPool queries;                                       // visibility tests
+    u32 queries_used;
+    struct Report {
+        u32 addr, first, end;  // guest address; the count is the sum of these queries
+        bool overflow;
+    };
+    std::vector<Report> reports;  // to write when the frame's fence signals
 };
+constexpr u32 MAX_QUERIES = 1024;
 static Frame g_frames[FRAMES];
 static u32 g_fi;
 
@@ -319,12 +327,15 @@ static VkCommandBuffer cmd() { return g_frames[g_fi].cmd; }
 static double ms_since(const LARGE_INTEGER& t0);
 static double g_fence_wait_ms;  // NL_TRACE_FPS: total time waiting for the GPU
 
+static void write_reports(Frame& f);
+
 static void begin_frame() {
     Frame& f = g_frames[g_fi];
     LARGE_INTEGER t0;
     QueryPerformanceCounter(&t0);
     VKCHECK(vkWaitForFences(g_dev, 1, &f.fence, VK_TRUE, UINT64_MAX));
     g_fence_wait_ms += ms_since(t0);
+    write_reports(f);
     VKCHECK(vkResetFences(g_dev, 1, &f.fence));
     for (auto& g : f.garbage) {
         vkDestroyBuffer(g_dev, g.first, nullptr);
@@ -336,6 +347,8 @@ static void begin_frame() {
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     VKCHECK(vkBeginCommandBuffer(f.cmd, &bi));
+    vkCmdResetQueryPool(f.cmd, f.queries, 0, MAX_QUERIES);
+    f.queries_used = 0;
 }
 
 // Per-frame upload space (vertices, indices, uniforms, texture staging).
@@ -449,8 +462,84 @@ static Image* g_cur_zeta;
 static bool g_rendering;
 static VkRect2D g_scissor;
 
+// ----------------------------------------------------- visibility tests
+// A Vulkan query cannot outlive the rendering it began in, so one count may
+// consist of several queries.
+static bool g_zpass_on, g_query_active, g_query_overflow, g_query_precise;
+static u32 g_zpass_first;
+static u32 g_reports_written;  // for NL_TRACE_FPS
+
+static void query_end() {
+    if (!g_query_active) return;
+    vkCmdEndQuery(cmd(), g_frames[g_fi].queries, g_frames[g_fi].queries_used - 1);
+    g_query_active = false;
+}
+
+static void query_begin() {  // inside rendering, before a counted draw
+    if (!g_zpass_on || g_query_active) return;
+    Frame& f = g_frames[g_fi];
+    if (f.queries_used == MAX_QUERIES) {
+        g_query_overflow = true;
+        return;
+    }
+    vkCmdBeginQuery(cmd(), f.queries, f.queries_used++, g_query_precise ? VK_QUERY_CONTROL_PRECISE_BIT : 0);
+    g_query_active = true;
+}
+
+void vkb_zpass_clear() {
+    query_end();
+    g_zpass_first = g_frames[g_fi].queries_used;
+    g_query_overflow = false;
+}
+
+void vkb_zpass_enable(bool on) {
+    if (!on) query_end();
+    g_zpass_on = on;
+}
+
+void vkb_zpass_report(u32 addr) {
+    query_end();
+    Frame& f = g_frames[g_fi];
+    f.reports.push_back({addr, g_zpass_first, f.queries_used, g_query_overflow});
+}
+
+void write_report(u32 a, u32 value) {
+    wr64(a, 0);  // timestamp
+    wr32(a + 8, value);
+    std::atomic_thread_fence(std::memory_order_release);
+    wr32(a + 12, 0);  // status last: the game may be polling it
+}
+
+// The frame's fence has signalled: its results are there.
+static void write_reports(Frame& f) {
+    if (f.reports.empty()) return;
+    static u32 counts[MAX_QUERIES];
+    if (f.queries_used)
+        VKCHECK(vkGetQueryPoolResults(g_dev, f.queries, 0, f.queries_used, sizeof counts, counts, 4, 0));
+    for (auto& r : f.reports) {
+        u64 n = r.overflow ? 1 : 0;  // out of queries: call it visible
+        for (u32 i = r.first; i < r.end; i++) n += counts[i];
+        write_report(r.addr, n > 0x7FFFFFFF ? 0x7FFFFFFF : (u32)n);
+    }
+    g_reports_written += (u32)f.reports.size();
+    f.reports.clear();
+}
+
+bool vkb_wait_reports(u32 ms) {
+    // Only the frame presented last can still be open: begin_frame waited for
+    // the one before it.
+    Frame& f = g_frames[(g_fi + FRAMES - 1) % FRAMES];
+    if (f.reports.empty()) return false;
+    VkResult r = vkWaitForFences(g_dev, 1, &f.fence, VK_TRUE, (u64)ms * 1000000);
+    if (r == VK_TIMEOUT) return true;
+    VKCHECK(r);
+    write_reports(f);
+    return false;
+}
+
 static void end_rendering() {
     if (!g_rendering) return;
+    query_end();
     vkCmdEndRendering(cmd());
     g_rendering = false;
 }
@@ -1076,6 +1165,7 @@ void vkb_draw(const DrawCall& d) {
         wr[5 + i].pImageInfo = &ii[4 + i];
     }
     p_vkCmdPushDescriptorSetKHR(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_playout, 0, 9, wr);
+    query_begin();
     vkCmdDrawIndexed(cb, (u32)d.indices.size(), 1, 0, 0, 0);
 }
 
@@ -1155,9 +1245,11 @@ static void trace_fps() {
     }
     double vb = video_vblank_wait_ms();
     log_msg("fps: %.1f, frame ms p50 %.1f p90 %.1f p99 %.1f max %.1f, %u over 25 ms; per frame: vblank wait %.1f ms, "
-            "gpu wait %.1f ms, waiting for the game %.1f ms",
+            "gpu wait %.1f ms, waiting for the game %.1f ms; %u visibility tests",
             1000.0 * v.size() / sum, v[v.size() / 2], v[v.size() * 9 / 10], v[v.size() * 99 / 100], v.back(), long_frames,
-            (vb - vblank0) / v.size(), (g_fence_wait_ms - fence0) / v.size(), (pfifo_idle_ms() - idle0) / v.size());
+            (vb - vblank0) / v.size(), (g_fence_wait_ms - fence0) / v.size(), (pfifo_idle_ms() - idle0) / v.size(),
+            g_reports_written);
+    g_reports_written = 0;
     idle0 = pfifo_idle_ms();
     vblank0 = vb;
     fence0 = g_fence_wait_ms;
@@ -1285,6 +1377,7 @@ void vkb_present(u32 color_addr) {
         }
     }
     begin_frame();
+    g_zpass_first = 0;  // a count that spans two frames keeps only the second part
     // Image layouts persist across command buffers; nothing to reset.
 }
 
@@ -1441,6 +1534,11 @@ void vkb_init() {
     f2.pNext = &f13;
     f2.features.fillModeNonSolid = VK_TRUE;
     f2.features.samplerAnisotropy = VK_TRUE;
+    // Without precise queries a count is only zero or not, which is enough.
+    VkPhysicalDeviceFeatures have;
+    vkGetPhysicalDeviceFeatures(g_pdev, &have);
+    f2.features.occlusionQueryPrecise = have.occlusionQueryPrecise;
+    g_query_precise = have.occlusionQueryPrecise;
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.pNext = &f2;
     dci.queueCreateInfoCount = 1;
@@ -1481,6 +1579,10 @@ void vkb_init() {
         VKCHECK(vkCreateFence(g_dev, &fci, nullptr, &f.fence));
         VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
         VKCHECK(vkCreateSemaphore(g_dev, &si, nullptr, &f.acquired));
+        VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+        qi.queryType = VK_QUERY_TYPE_OCCLUSION;
+        qi.queryCount = MAX_QUERIES;
+        VKCHECK(vkCreateQueryPool(g_dev, &qi, nullptr, &f.queries));
         VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
         bci.size = RING_SIZE;
         bci.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |

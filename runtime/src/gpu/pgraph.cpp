@@ -539,12 +539,21 @@ static void flush_draw() {
     }
     d.vs = vertex_shader(g_k, in);
     d.fs = fragment_shader(g_k, d.tex, d.tex_mask);
-    static int trace_frame = getenv("NL_TRACE_DRAWS") ? atoi(getenv("NL_TRACE_DRAWS")) : -1;
-    if ((int)vkb_frame_no() == trace_frame)
+    // NL_TRACE_DRAWS=frame: log the draws of that frame and the next one (to
+    // compare them when something flickers).
+    static int trace_frame = getenv("NL_TRACE_DRAWS") ? atoi(getenv("NL_TRACE_DRAWS")) : -2;
+    bool trace_draw = (int)vkb_frame_no() == trace_frame || (int)vkb_frame_no() == trace_frame + 1;
+    if (trace_draw)
+        log_msg("[draw] frame %u stencil %u/%X/%X/%X bias %g %g alpha %u/%X/%X z func %X", vkb_frame_no(),
+                g_k.r(NV097_SET_STENCIL_TEST_ENABLE), g_k.r(NV097_SET_STENCIL_FUNC), g_k.r(NV097_SET_STENCIL_FUNC_REF),
+                g_k.r(NV097_SET_STENCIL_OP_ZPASS), d.depth_bias_factor, d.depth_bias_units,
+                g_k.r(NV097_SET_ALPHA_TEST_ENABLE), g_k.r(NV097_SET_ALPHA_FUNC), g_k.r(NV097_SET_ALPHA_REF),
+                g_k.r(NV097_SET_DEPTH_FUNC));
+    if (trace_draw)
         log_msg("[draw] rt %08X %ux%u fmt %d tex0 %08X %ux%u pitch %u lin %u lv %u tex1 %08X tex2 %08X tex3 %08X", rt.color_addr,
                 rt.width, rt.height, (int)rt.color, d.tex[0].addr, d.tex[0].width, d.tex[0].height, d.tex[0].pitch,
                 d.tex[0].linear, d.tex[0].levels, d.tex[1].addr, d.tex[2].addr, d.tex[3].addr);
-    if ((int)vkb_frame_no() == trace_frame)
+    if (trace_draw)
         log_msg("[draw] vs %04u fs %04u cull %u/%X/%X z %u/%u blend %u/%X/%X cmask %X prim %u n %zu mode %s light %u mask %X skin %u texgen %08X attrs %04X tex %X fmt %02X/%02X shader %08X comb %u",
                 vkb_shader_id(*d.vs, false), vkb_shader_id(*d.fs, true), g_k.r(NV097_SET_CULL_FACE_ENABLE),
                 g_k.r(NV097_SET_CULL_FACE), g_k.r(NV097_SET_FRONT_FACE), g_k.r(NV097_SET_DEPTH_TEST_ENABLE),
@@ -701,7 +710,13 @@ static void kelvin_method(u32 m, u32 v) {
         // The frame in the current colour surface is complete: show it.
         if (g_vk_ready) vkb_present(current_targets().color_addr);
         break;
-    case NV097_FLIP_STALL: video_wait_vblank(); break;
+    case NV097_FLIP_STALL: {
+        // Use the wait to pick up the frame's visibility test results.
+        u64 seen = video_vblanks();
+        while (g_vk_ready && video_vblanks() == seen && vkb_wait_reports(1)) {}
+        video_wait_vblank(seen);
+        break;
+    }
     case NV097_SET_CONTEXT_DMA_A:
     case NV097_SET_CONTEXT_DMA_B:
     case NV097_SET_CONTEXT_DMA_COLOR:
@@ -720,11 +735,16 @@ static void kelvin_method(u32 m, u32 v) {
         break;
     case NV097_GET_REPORT: {
         u32 a = dma_addr(NV097_SET_CONTEXT_DMA_REPORT, v & 0xFFFFFF);
-        wr64(a, 0);      // timestamp
-        wr32(a + 8, 0);  // zpass pixel count
-        wr32(a + 12, 0);
+        if (g_vk_ready) vkb_zpass_report(a);
+        else write_report(a, 1);
         break;
     }
+    case NV097_CLEAR_REPORT_VALUE:
+        if (g_vk_ready) vkb_zpass_clear();
+        break;
+    case NV097_SET_ZPASS_PIXEL_COUNT_ENABLE:
+        if (g_vk_ready) vkb_zpass_enable(v != 0);
+        break;
     case NV097_CLEAR_SURFACE:
         if (g_vk_ready) clear_surface(v);
         break;
