@@ -97,8 +97,6 @@ Everything stays in the program folder:
   time they come from the `cache` folder.
 - **No true widescreen.** The game only renders in 4:3; *Stretch* in the settings fills a
   wide screen but makes the picture wider.
-- **In the mission "Return to the Soo Kingdom" the compass in the corner can show as a
-  garbled square.** The rest of the mission is fine.
 - A console window opens next to the game. It shows what the program is doing; if something
   goes wrong, the last lines there help with a bug report.
 

@@ -65,5 +65,9 @@ This file keeps the history of what was done before the repository existed.
 Moved to issues in the "M3 — Later" milestone: graphics options
 ([#5](https://github.com/mkalkhoven-po/New-Legends-Recomp/issues/5)), true widescreen
 ([#6](https://github.com/mkalkhoven-po/New-Legends-Recomp/issues/6)) and a video volume setting
-([#7](https://github.com/mkalkhoven-po/New-Legends-Recomp/issues/7)). The compass bug in
-"Return to the Soo Kingdom" is [#4](https://github.com/mkalkhoven-po/New-Legends-Recomp/issues/4).
+([#7](https://github.com/mkalkhoven-po/New-Legends-Recomp/issues/7)).
+
+The garbled compass in "Return to the Soo Kingdom"
+([#4](https://github.com/mkalkhoven-po/New-Legends-Recomp/issues/4)) only showed in test runs that
+started the level without the player's state from the previous level. Real level changes, restarts
+and saved games were never affected.
