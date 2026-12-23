@@ -30,15 +30,36 @@ HANG_MARK = "no frames for"
 TITLE_ID = 0x54510001
 LAUNCH_PATH = b"\\Device\\CdRom0;default.xbe"
 PAGE = 0x1000
+TRAVEL_FILE = "smoke_travel.inf"
 LAUNCH_DATA_OFFSET = 0x400
+
+
+def travel_file():
+    """The player state a level change hands to the next level, here empty.
+
+    The .lin files hold their data in the order the game asked for it when a
+    level was entered with such a file. Without one the player's objects are
+    created in a different order and the last textures (HUD, weapons, some
+    clothes) are read from the wrong place."""
+
+    def string(text):  # FString: compact index of the length, then the text
+        data = text.encode() + b"\0"
+        n = len(data)
+        return (bytes([n]) if n < 0x40 else bytes([0x40 | n & 0x3F, n >> 6])) + data
+
+    path = os.path.join("hdd", "Partition5", TRAVEL_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(b"\x01" + string("[BF]SunSoo") + string("Class=GodsOfWar.SunSoo Name=SunSoo0\r\n{\r\n}\r\n"))
 
 
 def launch_page(name):
     """LAUNCH_DATA_PAGE: type, title id, launch path; then the data."""
+    travel_file()
     page = bytearray(PAGE)
     struct.pack_into("<II", page, 0, 0, TITLE_ID)
     page[8 : 8 + len(LAUNCH_PATH)] = LAUNCH_PATH
-    cmd = f"-relaunch {name}".encode()
+    cmd = f"-relaunch {name}?travel={TRAVEL_FILE}".encode()
     page[LAUNCH_DATA_OFFSET : LAUNCH_DATA_OFFSET + len(cmd)] = cmd
     path = os.path.join(tempfile.gettempdir(), "newlegends_smoke.bin")
     with open(path, "wb") as f:
