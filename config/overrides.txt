@@ -80,3 +80,4 @@
 001E3488 hle_stream_Discontinuity
 001E34D4 hle_stream_Flush
 0006A540 hle_actor_set_collision      # AActor::SetCollision: survives the door bug in CheckEncroachment
+0008B5A0 hle_cast_script_pawn        # dialog portrait: moves the camera so Kang's face shows

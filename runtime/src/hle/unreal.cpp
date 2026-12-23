@@ -222,6 +222,25 @@ void hle_actor_set_collision(Ctx* c) {
         for (int i = 0; i < 3; i++) wr32(actor + ACTOR_LOCATION + 4 * i, location[i]);
 }
 
+// Cast to ScriptPawn, cdecl. UCanvas::execDrawActorPortal calls it right before
+// it reads DialogViewOffset, the dialog camera's offset from the actor's nose.
+// Kang's offset looks straight at the arm he holds in front of his face, so his
+// portrait shows a shoulder, on the console too. Look over the arm instead.
+void hle_cast_script_pawn(Ctx* c) {
+    constexpr u32 PORTAL_RETURN = 0x8C0E9;
+    constexpr u32 PAWN_DIALOG_VIEW_OFFSET = 0x870;
+    static const float GAME_OFFSET[3] = {30.0f, -5.0f, 5.0f};
+    static const float OFFSET[3] = {35.0f, -10.0f, 30.0f};
+    bool portal = rd32(c->esp) == PORTAL_RETURN;
+    f_0008B5A0(c);
+    u32 pawn = c->eax;
+    if (!portal || !pawn) return;
+    for (int i = 0; i < 3; i++)
+        if (rdf32(pawn + PAWN_DIALOG_VIEW_OFFSET + 4 * i) != GAME_OFFSET[i]) return;
+    if (!is_a(pawn, "Kang")) return;
+    for (int i = 0; i < 3; i++) wrf32(pawn + PAWN_DIALOG_VIEW_OFFSET + 4 * i, OFFSET[i]);
+}
+
 // UViewport::Serialize(const TCHAR* Msg, EName Event), thiscall: the output of
 // a test command goes to the log.
 void hle_viewport_serialize(Ctx* c) {
