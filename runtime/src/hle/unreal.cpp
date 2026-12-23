@@ -1,6 +1,7 @@
 // Host-side hooks into the game's Unreal engine code (see config/overrides.txt).
 #include <algorithm>
 #include <chrono>
+#include <map>
 #include <random>
 #include <string>
 #include <vector>
@@ -113,14 +114,22 @@ struct TourStop {
     u32 actor;
 };
 
+// NL_TOUR_CLASS=name visits the actors of that class instead; "?" logs how many
+// actors of each class the level has.
 std::vector<TourStop> tour_stops(u32 xlevel) {
     std::vector<TourStop> out;
+    const char* only = getenv("NL_TOUR_CLASS");
+    std::map<std::string, u32> classes;
     u32 data = rd32(xlevel + LEVEL_ACTORS);
     u32 num = rd32(xlevel + LEVEL_ACTORS + 4);
     for (u32 i = 0; i < num; i++) {
         u32 a = rd32(data + 4 * i);
-        if (a && (is_a(a, "NavigationPoint") || is_a(a, "Trigger"))) out.push_back({a});
+        if (!a) continue;
+        classes[obj_name(rd32(a + OBJ_CLASS))]++;
+        if (only ? is_a(a, only) : is_a(a, "NavigationPoint") || is_a(a, "Trigger")) out.push_back({a});
     }
+    if (only && *only == '?')
+        for (auto& [name, n] : classes) log_msg("[tour] class %s: %u", name.c_str(), n);
     const char* seed = getenv("NL_TOUR_SEED");
     std::mt19937 rng(seed ? atoi(seed) : 1);
     std::shuffle(out.begin(), out.end(), rng);
